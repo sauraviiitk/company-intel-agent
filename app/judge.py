@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app import llm
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 
 CRITERIA = {
     "need": "Repetitive, high-volume work that AI automation could take over: support, "
@@ -50,7 +50,8 @@ Rules:
 4. Marketing copy is a claim, not proof. Hiring, headcount and dated news weigh more.
 5. News is matched by name only. Ignore headlines about a different company with that name.
 6. reasoning: argue the case in 2-4 sentences. Connect facts to a conclusion, weigh the strongest
-   point for against the strongest point against, and cite ids like [hiring.2]. Do not describe
+   point for against the strongest point against, and cite
+   ids like [hiring.2] for every factual claim. Do not describe
    what the company does; explain why it does or does not fit.
 7. confidence (0-100): how likely this call would survive a full investigation. Thin, stale or
    single-source evidence means below 50.
@@ -124,6 +125,36 @@ def confidence_cap(sources: int, website_ok: bool, inferred: bool) -> int:
     return max(5, cap - (0 if website_ok else 10) - (10 if inferred else 0))
 
 
+def clean_citations(prose: str, facts) -> tuple[str, int]:
+    """Remove ids of facts that don't exist from the prose. Returns (prose, ids kept)."""
+    kept = 0
+
+    def fix(match: re.Match) -> str:
+        nonlocal kept
+        ids = [i for i in re.split(r"[,;\s]+", match[1]) if i in facts]
+        kept += len(ids)
+        return f"[{', '.join(ids)}]" if ids else ""
+
+    return re.sub(r"\[([a-z]+\.\d+(?:[,;\s]+[a-z]+\.\d+)*)\]", fix, prose), kept
+
+
+def find_problems(answer: Answer, signals: list[dict]) -> list[str]:
+    """What the model should correct, in words it can act on."""
+    facts = {f["id"]: f["text"] for s in signals for f in s["facts"]}
+    problems = []
+    for criterion in answer.criteria:
+        for e in criterion.evidence:
+            if not quote_is_real(e.quote, facts.get(e.fact_id.strip("[] "), "")):
+                problems.append(
+                    f'{criterion.name}: "{e.quote[:150]}" is not an exact quote from {e.fact_id}'
+                )
+        if criterion.rating != "unknown" and not criterion.evidence:
+            problems.append(f"{criterion.name}: rated {criterion.rating} without evidence")
+    if answer.fit != "insufficient_evidence" and not clean_citations(answer.reasoning, facts)[1]:
+        problems.append("reasoning: cites no fact ids, so it may rest on outside knowledge")
+    return problems
+
+
 def ground(answer: Answer, signals: list[dict], inferred: bool) -> dict:
     """Drop unsupported claims and make fit and confidence consistent with what remains."""
     facts = {f["id"]: {**f, "stale": s["status"] == "stale"} for s in signals for f in s["facts"]}
@@ -181,9 +212,10 @@ def ground(answer: Answer, signals: list[dict], inferred: bool) -> dict:
         )
 
     # Citations in the prose must also point at facts that exist.
-    reasoning = re.sub(
-        r"\[([a-z]+\.\d+)\]", lambda m: m[0] if m[1] in facts else "", answer.reasoning
-    )
+    reasoning, citations = clean_citations(answer.reasoning, facts)
+    if not citations and fit != "insufficient_evidence":
+        adjustments.append("The reasoning cites no facts, so confidence is limited to 40")
+        confidence = min(confidence, 40)
     return {
         "fit": fit,
         "confidence": confidence,
@@ -225,4 +257,18 @@ def judge(text: str, signals: list[dict], inferred: bool) -> tuple[dict, str]:
             "adjustments": [],
         }, "none (no evidence)"
     answer, model = llm.complete(SYSTEM, text, SCHEMA, Answer.model_validate)
+    if problems := find_problems(answer, signals):
+        # One chance to correct itself, so the prose and the checked ratings agree.
+        retry = (
+            f"{text}\n\nYour previous answer was rejected:\n- "
+            + "\n- ".join(problems)
+            + "\nAnswer again from the facts above. Copy quotes exactly, or rate the criterion "
+            "unknown. The reasoning must match the ratings and cite fact ids."
+        )
+        try:
+            second, second_model = llm.complete(SYSTEM, retry, SCHEMA, Answer.model_validate)
+            if len(find_problems(second, signals)) < len(problems):
+                answer, model = second, second_model
+        except llm.LLMUnavailable:
+            pass  # the first answer is still usable: ground() removes what isn't supported
     return ground(answer, signals, inferred), model

@@ -2,8 +2,8 @@
 
 Add a company to a Google Sheet. A few minutes later the same row shows whether it is a good fit, how confident that call is, the quotes behind it, and the one question worth asking next.
 
-- **Live app:** _add your Render URL_
-- **Google Sheet:** _add your Sheet link_
+- **Live app:** https://company-intel-juho.onrender.com
+- **Google Sheet:** https://docs.google.com/spreadsheets/d/1u1abpOaUa3nBHTAb3pEpsSoUGbIEyR9fiWSTJnBnmAo/edit
 - **Demo video:** _add your video link_
 
 ## What "fit" means
@@ -61,7 +61,8 @@ The LLM argues and code checks ([app/judge.py](app/judge.py)):
 2. Each rating needs a fact id and an exact quote. Code looks the quote up in that fact and removes it if it isn't there.
 3. A criterion with no surviving evidence becomes `unknown`, and the fit call is lowered if it no longer follows.
 4. Confidence is capped by how many independent sources are cited: 40% for one, 65% for two, 80% for three, 90% for four or more. It drops further if the website couldn't be read or was guessed.
-5. Every correction is shown on the company's page.
+5. If a quote is wrong or the reasoning cites nothing, the model gets one chance to correct itself. Reasoning that still cites nothing limits confidence to 40%.
+6. Every correction is shown on the company's page.
 
 This proves that quotes are real, not that the model drew the right conclusion from them.
 
@@ -155,5 +156,3 @@ The tests cover the evidence check, reruns, crash recovery, rate limits and the 
 - **Tables are created at start-up.** I'd add Alembic migrations before the first schema change.
 - **Website lookup for name-only rows is a guess.** It is labelled as one and lowers confidence.
 - **Google News RSS is offered for personal, non-commercial use.** A commercial version needs a licensed news API.
-#   c o m p a n y - i n t e l - a g e n t  
- 

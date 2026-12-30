@@ -84,3 +84,48 @@ def test_no_facts_means_no_llm_call(monkeypatch):
     monkeypatch.setattr(judge.llm, "complete", lambda *a: 1 / 0)
     verdict, _ = judge.judge("", [{"source": "news", "status": "failed", "facts": []}], False)
     assert (verdict["fit"], verdict["confidence"]) == ("insufficient_evidence", 0)
+
+
+def _judge_with(monkeypatch, *answers):
+    prompts, queue = [], list(answers)
+
+    def complete(system, user, schema, parse):
+        prompts.append(user)
+        reply = queue.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return parse(reply), "stub"
+
+    monkeypatch.setattr(judge.llm, "complete", complete)
+    return judge.judge("facts", signals(), False)[0], prompts
+
+
+UNCITED = {**GOOD_ANSWER, "reasoning": "A well-known company that can certainly afford this."}
+
+
+def test_good_answer_is_not_retried(monkeypatch):
+    assert len(_judge_with(monkeypatch, GOOD_ANSWER)[1]) == 1
+
+
+def test_uncited_reasoning_is_sent_back_and_corrected(monkeypatch):
+    verdict, prompts = _judge_with(monkeypatch, UNCITED, GOOD_ANSWER)
+    assert "cites no fact ids" in prompts[1]
+    assert (verdict["confidence"], verdict["adjustments"]) == (75, [])
+
+
+def test_reasoning_that_stays_uncited_limits_confidence(monkeypatch):
+    assert _judge_with(monkeypatch, UNCITED, UNCITED)[0]["confidence"] == 40
+
+
+def test_failed_retry_keeps_the_first_answer(monkeypatch):
+    verdict, _ = _judge_with(monkeypatch, UNCITED, judge.llm.LLMUnavailable("429"))
+    assert verdict["fit"] == "strong_fit" and verdict["confidence"] == 40
+
+
+def test_grouped_citations_are_checked_one_by_one():
+    facts = {"hiring.1": "", "news.1": ""}
+    prose = "Hiring [hiring.1, made.9] and funding [news.1]; invented [made.1]."
+    assert judge.clean_citations(prose, facts) == (
+        "Hiring [hiring.1] and funding [news.1]; invented .",
+        2,
+    )
