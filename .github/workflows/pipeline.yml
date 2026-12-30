@@ -4,7 +4,7 @@ name: Run pipeline
 # after 15 idle minutes and can't run its own scheduler while asleep.
 on:
   schedule:
-    - cron: "7,37 * * * *" # off the hour, when GitHub's scheduler is least delayed
+    - cron: "11,41 * * * *" # off the hour, when GitHub's scheduler is least delayed
   workflow_dispatch:
 
 permissions: {}
