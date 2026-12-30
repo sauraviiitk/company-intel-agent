@@ -1,0 +1,50 @@
+name: Run pipeline
+
+# Starts the pipeline with nobody clicking anything. It also wakes the free host, which sleeps
+# after 15 idle minutes and can't run its own scheduler while asleep.
+on:
+  schedule:
+    - cron: "7,37 * * * *" # off the hour, when GitHub's scheduler is least delayed
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  run:
+    # Repository variable: Settings > Secrets and variables > Actions > Variables
+    if: vars.APP_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      - name: Wake the app
+        run: |
+          curl --fail --silent --show-error --max-time 90 \
+            --retry 8 --retry-delay 10 --retry-all-errors "${APP_URL%/}/healthz"
+      - name: Start a run
+        id: start
+        run: |
+          body=$(curl --fail --silent --show-error --max-time 90 --retry 3 --retry-delay 10 \
+            --retry-all-errors -X POST "${APP_URL%/}/api/run?trigger=github-actions")
+          echo "$body"
+          echo "run_id=$(jq -r '.run_id // empty' <<<"$body")" >> "$GITHUB_OUTPUT"
+      - name: Wait for the result
+        if: steps.start.outputs.run_id != ''
+        env:
+          RUN_ID: ${{ steps.start.outputs.run_id }}
+        run: |
+          for _ in $(seq 60); do
+            run=$(curl --fail --silent --max-time 60 "${APP_URL%/}/api/runs/$RUN_ID" || echo '{}')
+            status=$(jq -r '.status // "unreachable"' <<<"$run")
+            case "$status" in
+              succeeded|partial) echo "$run" | jq . | tee -a "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+              failed|interrupted) echo "$run" | jq .; exit 1 ;;
+            esac
+            sleep 20
+          done
+          echo "Still running after 20 minutes; the app will finish on its own."

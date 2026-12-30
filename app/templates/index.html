@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% macro when(t) %}{% if t %}<time datetime="{{ t.isoformat() }}">{{ t.strftime('%Y-%m-%d %H:%M') }} UTC</time>{% else %}–{% endif %}{% endmacro %}
+{% block main %}
+<div class="card">
+  <form id="add">
+    <label>Company <input name="name" required maxlength="200" autocomplete="off"></label>
+    <label>Website (recommended) <input name="website" maxlength="300" placeholder="example.com" autocomplete="off"></label>
+    <button>Add and check</button>
+    <button type="button" class="quiet" id="run">Check for new rows</button>
+  </form>
+  <p class="small dim" id="message" role="status" style="margin:10px 0 0">New companies go into the Google Sheet. A verdict usually takes a few minutes.</p>
+</div>
+
+<div id="live">
+<h2>Companies</h2>
+<div class="card scroll">
+{% if companies %}
+<table>
+  <tr><th>Company</th><th>Fit</th><th>Confidence</th><th>Why</th><th>State</th></tr>
+  {% for c in companies %}
+  <tr>
+    <td><a href="/companies/{{ c.id }}"><strong>{{ c.name }}</strong></a><br>
+      <small class="dim">{{ c.domain or 'website unknown' }}{% if c.domain_inferred %} (guessed){% endif %}</small></td>
+    <td class="fit {{ c.fit or '' }}">{{ fit_labels.get(c.fit, '–') }}</td>
+    <td>{% if c.confidence is not none %}{{ c.confidence }}%{% else %}–{% endif %}</td>
+    <td class="why">{{ (c.reasoning or c.error or '')|truncate(230) }}</td>
+    <td class="small {{ c.status }}">{{ {'waiting_llm': 'Waiting for LLM quota'}.get(c.status, c.status|capitalize) }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p style="padding:0 18px">No companies yet. Add one above or in the Sheet.</p>{% endif %}
+</div>
+
+<h2>Recent runs</h2>
+<div class="card scroll">
+{% if runs %}
+<table>
+  <tr><th>Run</th><th>Started by</th><th>Started</th><th>Result</th><th>Verdicts</th><th>Waiting</th><th>Failed</th></tr>
+  {% for r in runs %}
+  <tr><td>{{ r.id }}</td><td>{{ r.trigger }}</td><td>{{ when(r.started_at) }}</td>
+    <td class="{{ r.status }}">{{ r.status|capitalize }}{% if r.error %}<br><small>{{ r.error|truncate(140) }}</small>{% endif %}</td>
+    <td>{{ r.counts.get('done', 0) }}</td><td>{{ r.counts.get('waiting_llm', 0) }}</td><td>{{ r.counts.get('failed', 0) }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}<p style="padding:0 18px">No runs yet.</p>{% endif %}
+</div>
+</div>
+
+<script>
+const message = document.getElementById('message');
+async function post(url, body, button) {
+  button.disabled = true;
+  try {
+    const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The request failed. Try again.');
+    return data;
+  } finally { button.disabled = false; }
+}
+document.getElementById('add').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.target;
+  try {
+    const d = await post('/api/companies', Object.fromEntries(new FormData(form)), e.submitter || form.querySelector('button'));
+    message.textContent = d.added ? 'Added to the Sheet. Checking it now.' : 'That company is already in the Sheet.';
+    form.reset();
+    refresh();
+  } catch (err) { message.textContent = err.message; }
+});
+document.getElementById('run').addEventListener('click', async e => {
+  try {
+    const d = await post('/api/run?trigger=app', null, e.target);
+    message.textContent = d.started ? 'Reading the Sheet for new rows.' : 'A run is already in progress; it will pick up new rows.';
+    refresh();
+  } catch (err) { message.textContent = err.message; }
+});
+let last = '';
+async function refresh() {
+  if (document.hidden) return;
+  try {
+    const mark = await (await fetch('/api/status')).text();
+    if (mark === last) return;
+    const page = new DOMParser().parseFromString(await (await fetch('/')).text(), 'text/html');
+    document.getElementById('live').replaceWith(page.getElementById('live'));
+    last = mark;
+  } catch { /* the next poll tries again */ }
+}
+setInterval(refresh, 5000);
+</script>
+{% endblock %}

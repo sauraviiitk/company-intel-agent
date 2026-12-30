@@ -1,0 +1,17 @@
+# Render Blueprint: dashboard.render.com > New > Blueprint > pick this repo.
+# "sync: false" means Render asks for the value; it is never stored in the repo.
+services:
+  - type: web
+    name: company-intel
+    runtime: docker
+    plan: free
+    region: ohio # same region as the Neon database, so queries take milliseconds
+    healthCheckPath: /healthz
+    envVars:
+      - { key: DATABASE_URL, sync: false }
+      - { key: GOOGLE_SHEET_ID, sync: false }
+      - { key: GOOGLE_SERVICE_ACCOUNT_JSON, sync: false }
+      - { key: GROQ_API_KEY, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: BOT_CONTACT, sync: false }
+      - { key: ADMIN_TOKEN, generateValue: true }

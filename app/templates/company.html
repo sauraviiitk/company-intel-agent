@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% macro link(url, label) %}{% if url.startswith('https://') or url.startswith('http://') %}<a href="{{ url }}" target="_blank" rel="noopener nofollow">{{ label }}</a>{% endif %}{% endmacro %}
+{% block title %}{{ c.name }}{% endblock %}
+{% block main %}
+<div class="card stack">
+  <h1>{{ c.name }}</h1>
+  <p class="dim small">{% if c.domain %}{{ link('https://' ~ c.domain, c.domain) }}{% if c.domain_inferred %} (guessed from the name){% endif %}{% else %}Website unknown{% endif %}
+    · {{ c.status|replace('_', ' ')|capitalize }}{% if c.last_checked_at %} · checked {{ c.last_checked_at.strftime('%Y-%m-%d %H:%M') }} UTC{% endif %}</p>
+  {% if c.error %}<p class="failed">{{ c.error }}</p>{% endif %}
+  {% if c.verdict %}
+  <p><strong class="{{ c.fit }}" style="font-size:20px">{{ fit_labels[c.fit] }}</strong> with {{ c.confidence }}% confidence</p>
+  <p>{{ c.verdict.reasoning }}</p>
+  <p><strong>Ask next:</strong> {{ c.verdict.follow_up_question }}</p>
+  {% else %}<p>No verdict yet.</p>{% endif %}
+</div>
+
+{% if c.verdict %}
+<h2>How each criterion was rated</h2>
+<div class="card stack">
+  {% for item in c.verdict.criteria %}
+  <div>
+    <strong>{{ item.name|capitalize }}: <span class="{{ item.rating }}">{{ item.rating|replace('_', ' ') }}</span></strong>
+    <div class="small dim">{{ criteria[item.name] }}</div>
+    <div>{{ item.rationale }}</div>
+    {% for e in item.evidence %}<blockquote>“{{ e.quote }}” <a class="small" href="#{{ e.fact_id }}">{{ e.fact_id }}</a></blockquote>{% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% if c.verdict.adjustments %}
+<h2>Corrections made by the evidence check</h2>
+<div class="card"><ul class="facts" style="margin:0">{% for a in c.verdict.adjustments %}<li>{{ a }}</li>{% endfor %}</ul></div>
+{% endif %}
+{% endif %}
+
+<h2>Signals</h2>
+<div class="card stack">
+  {% for s in c.signals %}
+  <div>
+    <strong>{{ s.source|capitalize }}</strong> <span class="small {{ s.status }}">{{ s.status }}</span>
+    <span class="small dim">{{ s.note }}</span>
+    {% if s.facts %}<ul class="facts">{% for f in s.facts %}<li id="{{ f.id }}">{{ f.text }} <span class="small">{{ link(f.url, 'source') }}</span></li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% else %}Not collected yet.{% endfor %}
+</div>
+
+{% if c.verdict_history %}
+<h2>Verdict history</h2>
+<div class="card scroll"><table>
+  <tr><th>When</th><th>Fit</th><th>Confidence</th><th>Model</th></tr>
+  {% for v in c.verdict_history %}<tr><td>{{ v.created_at.strftime('%Y-%m-%d %H:%M') }} UTC</td><td class="{{ v.fit }}">{{ fit_labels[v.fit] }}</td><td>{{ v.confidence }}%</td><td>{{ v.model }}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}
