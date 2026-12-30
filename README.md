@@ -4,7 +4,7 @@ Add a company to a Google Sheet. A few minutes later the same row shows whether 
 
 - **Live app:** https://company-intel-juho.onrender.com
 - **Google Sheet:** https://docs.google.com/spreadsheets/d/1u1abpOaUa3nBHTAb3pEpsSoUGbIEyR9fiWSTJnBnmAo/edit
-- **Demo video:** _add your video link_
+- **Demo video:** https://drive.google.com/file/d/1P4-xrqSmIAc97WGpZEAJVjcNv_urRfZt/view?usp=sharing
 
 ## What "fit" means
 
